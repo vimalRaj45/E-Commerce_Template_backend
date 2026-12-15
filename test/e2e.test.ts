@@ -281,6 +281,26 @@ describe('End-to-End API, Security & User Scenario', () => {
     assert.equal(pdfRes.statusCode, 200);
     assert.equal(pdfRes.headers['content-type'], 'application/pdf');
     assert.ok(pdfRes.rawPayload.subarray(0, 5).toString('utf8').startsWith('%PDF-'));
+
+    // AI Assistant tool-calling: product availability & authenticated order lookup
+    const aiProd = await app.inject({
+      method: 'POST',
+      url: '/api/v1/ai/chat',
+      payload: { message: 'Is Fresh Full Cream Milk available in stock?' },
+    });
+    assert.equal(aiProd.statusCode, 200);
+    assert.equal(aiProd.json().toolUsed, 'search_products');
+    assert.ok(Array.isArray(aiProd.json().links) && aiProd.json().links.length > 0);
+
+    const aiOrder = await app.inject({
+      method: 'POST',
+      url: '/api/v1/ai/chat',
+      headers: { authorization: `Bearer ${customerToken}` },
+      payload: { message: 'Where is my latest order?' },
+    });
+    assert.equal(aiOrder.statusCode, 200);
+    assert.equal(aiOrder.json().toolUsed, 'get_my_orders');
+    assert.ok(Array.isArray(aiOrder.json().links) && aiOrder.json().links.length > 0);
   });
 
   it('enforces rate limiting on /api/v1/auth/login', async () => {
