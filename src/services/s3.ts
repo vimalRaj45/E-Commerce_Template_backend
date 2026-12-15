@@ -1,5 +1,11 @@
 import crypto from 'node:crypto';
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import {
+  S3Client,
+  PutObjectCommand,
+  ListObjectsV2Command,
+  DeleteObjectCommand,
+  CopyObjectCommand,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { getEnv } from '../config/env.js';
 
@@ -91,4 +97,66 @@ export async function uploadBufferToS3(params: {
       : `https://${cfg.bucket}.s3.${cfg.region}.amazonaws.com/${key}`;
 
   return { publicUrl, key };
+}
+
+function buildPublicUrl(cfg: ReturnType<typeof getS3Config>, key: string) {
+  const baseUrl = cfg.publicBaseUrl.replace(/\/$/, '');
+  const endpointBase = cfg.endpoint.replace(/\/$/, '');
+  return baseUrl
+    ? `${baseUrl}/${key}`
+    : endpointBase
+      ? `${endpointBase}/${cfg.bucket}/${key}`
+      : `https://${cfg.bucket}.s3.${cfg.region}.amazonaws.com/${key}`;
+}
+
+export async function listS3Objects(prefix?: string) {
+  const cfg = getS3Config();
+  const client = getS3Client();
+  const res = await client.send(
+    new ListObjectsV2Command({
+      Bucket: cfg.bucket,
+      ...(prefix ? { Prefix: prefix } : {}),
+      MaxKeys: 200,
+    })
+  );
+  return (res.Contents ?? [])
+    .filter((obj) => Boolean(obj.Key))
+    .map((obj) => ({
+      key: obj.Key as string,
+      size: obj.Size ?? 0,
+      lastModified: obj.LastModified ? obj.LastModified.toISOString() : null,
+      publicUrl: buildPublicUrl(cfg, obj.Key as string),
+    }))
+    .sort((a, b) => (b.lastModified ?? '').localeCompare(a.lastModified ?? ''));
+}
+
+export async function renameS3Object(oldKey: string, newKey: string) {
+  const cfg = getS3Config();
+  const client = getS3Client();
+  await client.send(
+    new CopyObjectCommand({
+      Bucket: cfg.bucket,
+      CopySource: `${cfg.bucket}/${oldKey}`,
+      Key: newKey,
+    })
+  );
+  await client.send(
+    new DeleteObjectCommand({
+      Bucket: cfg.bucket,
+      Key: oldKey,
+    })
+  );
+  return { key: newKey, publicUrl: buildPublicUrl(cfg, newKey) };
+}
+
+export async function deleteS3Object(key: string) {
+  const cfg = getS3Config();
+  const client = getS3Client();
+  await client.send(
+    new DeleteObjectCommand({
+      Bucket: cfg.bucket,
+      Key: key,
+    })
+  );
+  return { deleted: true, key };
 }

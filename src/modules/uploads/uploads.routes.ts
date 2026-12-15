@@ -1,7 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate, requirePermissions } from '../../middleware/auth.js';
-import { createPresignedUploadUrl, uploadBufferToS3 } from '../../services/s3.js';
+import {
+  createPresignedUploadUrl,
+  uploadBufferToS3,
+  listS3Objects,
+  renameS3Object,
+  deleteS3Object,
+} from '../../services/s3.js';
 
 const presignSchema = z.object({
   folder: z.enum(['products', 'categories', 'branding']).default('products'),
@@ -66,6 +72,59 @@ export async function uploadsRoutes(app: FastifyInstance) {
         request.log.error({ err }, '[Uploads] Direct S3 upload failed');
         const message = err instanceof Error ? err.message : 'S3 upload error';
         return reply.status(501).send({ error: message });
+      }
+    }
+  );
+
+  // List S3 objects
+  app.get(
+    '/admin/objects',
+    { preHandler: [authenticate, requirePermissions('uploads:write')] },
+    async (request, reply) => {
+      const { prefix } = request.query as { prefix?: string };
+      try {
+        const objects = await listS3Objects(prefix);
+        return { objects };
+      } catch (err) {
+        request.log.error({ err }, '[Uploads] Failed to list S3 objects');
+        return reply.status(501).send({ error: err instanceof Error ? err.message : 'S3 list error' });
+      }
+    }
+  );
+
+  // Rename / move S3 object
+  app.patch(
+    '/admin/objects',
+    { preHandler: [authenticate, requirePermissions('uploads:write')] },
+    async (request, reply) => {
+      const body = z
+        .object({
+          oldKey: z.string().min(1),
+          newKey: z.string().min(1),
+        })
+        .parse(request.body);
+      try {
+        const result = await renameS3Object(body.oldKey, body.newKey);
+        return result;
+      } catch (err) {
+        request.log.error({ err }, '[Uploads] Failed to rename S3 object');
+        return reply.status(501).send({ error: err instanceof Error ? err.message : 'S3 rename error' });
+      }
+    }
+  );
+
+  // Delete S3 object
+  app.delete(
+    '/admin/objects',
+    { preHandler: [authenticate, requirePermissions('uploads:write')] },
+    async (request, reply) => {
+      const { key } = request.query as { key?: string };
+      if (!key) return reply.status(400).send({ error: 'key query parameter is required' });
+      try {
+        return await deleteS3Object(key);
+      } catch (err) {
+        request.log.error({ err }, '[Uploads] Failed to delete S3 object');
+        return reply.status(501).send({ error: err instanceof Error ? err.message : 'S3 delete error' });
       }
     }
   );
