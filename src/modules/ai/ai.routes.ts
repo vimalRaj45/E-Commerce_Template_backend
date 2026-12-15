@@ -16,7 +16,7 @@ function fallbackRouteTool(message: string): { tool: AiToolName; arg: string } {
   const orderMatch = message.match(/#?(ES\d{4,})/i);
   if (
     orderMatch ||
-    /\b(my order|orders|order status|track|tracking|dispatched|delivered|shipped)\b/i.test(lower)
+    /\b(order|orders|track|tracking|dispatched|delivered|shipped)\b/i.test(lower)
   ) {
     return { tool: 'get_my_orders', arg: orderMatch?.[1] ?? '' };
   }

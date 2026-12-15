@@ -33,9 +33,12 @@ export async function runCloudflareLlm(params: {
     }
 
     const data = (await res.json()) as {
-      result?: { response?: string };
+      result?: { response?: unknown };
     };
-    return data.result?.response?.trim() || null;
+    const raw = data.result?.response;
+    if (typeof raw === 'string') return raw.trim() || null;
+    if (raw && typeof raw === 'object') return JSON.stringify(raw);
+    return null;
   } catch (err) {
     console.warn('[Cloudflare AI] LLM error:', err);
     return null;
