@@ -67,6 +67,30 @@ async function seed() {
     console.log(`Seeded admin user: ${adminEmail}`);
   }
 
+  const staffEmail = process.env.SEED_STAFF_EMAIL || 'staff@easanmart.com';
+  const staffPassword = process.env.SEED_STAFF_PASSWORD || 'Staff@12345';
+
+  const [existingStaff] = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.email, staffEmail))
+    .limit(1);
+
+  if (!existingStaff) {
+    const staffPasswordHash = await bcrypt.hash(staffPassword, 10);
+    await db.insert(schema.users).values({
+      storeId: store.id,
+      name: 'Dispatch Staff',
+      email: staffEmail,
+      phone: '9876543210',
+      phoneVerified: true,
+      passwordHash: staffPasswordHash,
+      role: 'staff',
+      isActive: true,
+    });
+    console.log(`Seeded staff user: ${staffEmail}`);
+  }
+
   const defaultCategories = [
     {
       name: 'Fresh Vegetables & Fruits',

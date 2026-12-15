@@ -14,6 +14,8 @@ const updateStoreSchema = z.object({
   contactJson: z.record(z.any()).optional(),
   legalJson: z.record(z.any()).optional(),
   faqsJson: z.array(z.object({ q: z.string(), a: z.string() })).optional(),
+  homeContentJson: z.record(z.any()).optional(),
+  announcementPopupJson: z.record(z.any()).optional(),
   featuresJson: z.record(z.boolean()).optional(),
   deliverySlotsJson: z.array(z.string()).optional(),
   storeLat: z.number().min(-90).max(90).nullable().optional(),
@@ -43,6 +45,8 @@ export async function storeRoutes(app: FastifyInstance) {
         contact: store.contactJson,
         legal: store.legalJson,
         faqs: store.faqsJson,
+        homeContent: store.homeContentJson,
+        announcementPopup: store.announcementPopupJson,
         features: store.featuresJson,
         deliverySlots: store.deliverySlotsJson,
         freeDeliveryMinOrder: Number(store.freeDeliveryMinOrder),
@@ -73,6 +77,17 @@ export async function storeRoutes(app: FastifyInstance) {
           ...(body.contactJson !== undefined ? { contactJson: { ...store.contactJson, ...body.contactJson } } : {}),
           ...(body.legalJson !== undefined ? { legalJson: { ...store.legalJson, ...body.legalJson } } : {}),
           ...(body.faqsJson !== undefined ? { faqsJson: body.faqsJson } : {}),
+          ...(body.homeContentJson !== undefined
+            ? { homeContentJson: { ...store.homeContentJson, ...body.homeContentJson } }
+            : {}),
+          ...(body.announcementPopupJson !== undefined
+            ? {
+                announcementPopupJson: {
+                  ...store.announcementPopupJson,
+                  ...body.announcementPopupJson,
+                },
+              }
+            : {}),
           ...(body.featuresJson !== undefined ? { featuresJson: { ...store.featuresJson, ...body.featuresJson } } : {}),
           ...(body.deliverySlotsJson !== undefined ? { deliverySlotsJson: body.deliverySlotsJson } : {}),
           ...(body.storeLat !== undefined ? { storeLat: body.storeLat } : {}),

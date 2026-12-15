@@ -147,4 +147,78 @@ export async function usersRoutes(app: FastifyInstance) {
       return { user: { id: updated.id, role: updated.role, isActive: updated.isActive } };
     }
   );
+
+  // Admin & Staff: Full Customer Directory with Addresses & Order History
+  app.get(
+    '/admin/customers',
+    { preHandler: [requirePermissions('orders:read_all')] },
+    async () => {
+      const db = getDb();
+
+      const customerRows = await db
+        .select({
+          id: schema.users.id,
+          name: schema.users.name,
+          email: schema.users.email,
+          phone: schema.users.phone,
+          phoneVerified: schema.users.phoneVerified,
+          role: schema.users.role,
+          isActive: schema.users.isActive,
+          createdAt: schema.users.createdAt,
+        })
+        .from(schema.users)
+        .where(eq(schema.users.role, 'customer'))
+        .orderBy(desc(schema.users.createdAt));
+
+      const allAddresses = await db
+        .select()
+        .from(schema.addresses)
+        .orderBy(desc(schema.addresses.isDefault), desc(schema.addresses.createdAt));
+
+      const allOrders = await db
+        .select()
+        .from(schema.orders)
+        .orderBy(desc(schema.orders.createdAt));
+
+      const allItems = await db.select().from(schema.orderItems);
+
+      const itemsByOrder = new Map<string, typeof allItems>();
+      for (const item of allItems) {
+        const arr = itemsByOrder.get(item.orderId) ?? [];
+        arr.push(item);
+        itemsByOrder.set(item.orderId, arr);
+      }
+
+      const addressesByUser = new Map<string, typeof allAddresses>();
+      for (const addr of allAddresses) {
+        const arr = addressesByUser.get(addr.userId) ?? [];
+        arr.push(addr);
+        addressesByUser.set(addr.userId, arr);
+      }
+
+      const ordersByUser = new Map<string, Array<(typeof allOrders)[number] & { items: typeof allItems }>>();
+      for (const ord of allOrders) {
+        const arr = ordersByUser.get(ord.userId) ?? [];
+        arr.push({ ...ord, items: itemsByOrder.get(ord.id) ?? [] });
+        ordersByUser.set(ord.userId, arr);
+      }
+
+      const customers = customerRows.map((c) => {
+        const orders = ordersByUser.get(c.id) ?? [];
+        const totalSpent = orders
+          .filter((o) => o.status !== 'cancelled')
+          .reduce((sum, o) => sum + Number(o.total), 0);
+        return {
+          ...c,
+          addresses: addressesByUser.get(c.id) ?? [],
+          totalOrders: orders.length,
+          totalSpent: Number(totalSpent.toFixed(2)),
+          lastOrderAt: orders[0]?.createdAt ?? null,
+          orders,
+        };
+      });
+
+      return { customers };
+    }
+  );
 }

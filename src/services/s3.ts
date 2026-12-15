@@ -11,7 +11,7 @@ function getS3Config() {
   const region = env.AWS_REGION || env.S3_REGION || 'us-east-2';
   const accessKeyId = env.AWS_ACCESS_KEY_ID || env.S3_ACCESS_KEY_ID;
   const secretAccessKey = env.AWS_SECRET_ACCESS_KEY || env.S3_SECRET_ACCESS_KEY;
-  const bucket = env.S3_BUCKET || 'uploads';
+  const bucket = env.S3_BUCKET || 'img';
   return { endpoint, region, accessKeyId, secretAccessKey, bucket, publicBaseUrl: env.S3_PUBLIC_BASE_URL };
 }
 
@@ -60,4 +60,35 @@ export async function createPresignedUploadUrl(params: {
       : `https://${cfg.bucket}.s3.${cfg.region}.amazonaws.com/${key}`;
 
   return { uploadUrl, publicUrl, key };
+}
+
+export async function uploadBufferToS3(params: {
+  folder: 'products' | 'categories' | 'branding';
+  contentType: string;
+  extension: string;
+  buffer: Buffer;
+}) {
+  const cfg = getS3Config();
+  const client = getS3Client();
+  const safeExt = params.extension.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'jpg';
+  const key = `${params.folder}/${Date.now()}-${crypto.randomUUID()}.${safeExt}`;
+
+  await client.send(
+    new PutObjectCommand({
+      Bucket: cfg.bucket,
+      Key: key,
+      Body: params.buffer,
+      ContentType: params.contentType,
+    })
+  );
+
+  const baseUrl = cfg.publicBaseUrl.replace(/\/$/, '');
+  const endpointBase = cfg.endpoint.replace(/\/$/, '');
+  const publicUrl = baseUrl
+    ? `${baseUrl}/${key}`
+    : endpointBase
+      ? `${endpointBase}/${cfg.bucket}/${key}`
+      : `https://${cfg.bucket}.s3.${cfg.region}.amazonaws.com/${key}`;
+
+  return { publicUrl, key };
 }

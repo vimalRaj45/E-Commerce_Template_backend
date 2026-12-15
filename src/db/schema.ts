@@ -55,6 +55,59 @@ export interface StoreFaq {
   a: string;
 }
 
+export interface StoreHomeSlide {
+  badge: string;
+  title: string;
+  subtitle: string;
+  imageUrl: string;
+  ctaLabel: string;
+  ctaLink: string;
+}
+
+export interface StoreMiniPromo {
+  tag: string;
+  title: string;
+  ctaLabel: string;
+  link: string;
+  imageUrl: string;
+}
+
+export interface StoreFeatureBanner {
+  tag: string;
+  title: string;
+  icon: string;
+  link: string;
+}
+
+export interface StoreHomeContent {
+  showAnnouncementBar?: boolean;
+  announcementBarText?: string;
+  heroSlides?: StoreHomeSlide[];
+  miniPromos?: StoreMiniPromo[];
+  tallOffer?: {
+    tag: string;
+    title: string;
+    subtitle: string;
+    ctaLabel: string;
+    link: string;
+    imageUrl: string;
+  };
+  weeklyDealsTitle?: string;
+  weeklyDealsSubtitle?: string;
+  featureBanners?: StoreFeatureBanner[];
+}
+
+export interface StoreAnnouncementPopup {
+  enabled: boolean;
+  badge: string;
+  title: string;
+  message: string;
+  imageUrl: string;
+  ctaLabel: string;
+  ctaLink: string;
+  showOncePerSession: boolean;
+}
+
 export const stores = pgTable('stores', {
   id: uuid('id').defaultRandom().primaryKey(),
   slug: varchar('slug', { length: 80 }).notNull().unique(),
@@ -68,6 +121,20 @@ export const stores = pgTable('stores', {
   contactJson: jsonb('contact_json').$type<StoreContact>().notNull(),
   legalJson: jsonb('legal_json').$type<StoreLegal>().notNull(),
   faqsJson: jsonb('faqs_json').$type<StoreFaq[]>().notNull().default([]),
+  homeContentJson: jsonb('home_content_json').$type<StoreHomeContent>().notNull().default({}),
+  announcementPopupJson: jsonb('announcement_popup_json')
+    .$type<StoreAnnouncementPopup>()
+    .notNull()
+    .default({
+      enabled: false,
+      badge: 'Special Announcement',
+      title: 'Welcome to Our Store!',
+      message: 'Check out our latest offers and statewide delivery across Tamil Nadu.',
+      imageUrl: '',
+      ctaLabel: 'Shop Now',
+      ctaLink: '/shop',
+      showOncePerSession: true,
+    }),
   featuresJson: jsonb('features_json').$type<StoreFeatures>().notNull(),
   deliverySlotsJson: jsonb('delivery_slots_json').$type<string[]>().notNull().default([]),
   storeLat: doublePrecision('store_lat'),

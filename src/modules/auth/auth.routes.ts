@@ -88,7 +88,10 @@ export async function authRoutes(app: FastifyInstance) {
     };
   }
 
-  app.post('/register', async (request, reply) => {
+  app.post(
+    '/register',
+    { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     const body = registerSchema.parse(request.body);
     const db = getDb();
     const store = await getDefaultStoreId();
@@ -134,7 +137,10 @@ export async function authRoutes(app: FastifyInstance) {
     return reply.status(201).send({ accessToken, user: sanitizeUser(user) });
   });
 
-  app.post('/login', async (request, reply) => {
+  app.post(
+    '/login',
+    { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     const body = loginSchema.parse(request.body);
     const db = getDb();
     const store = await getDefaultStoreId();
@@ -222,7 +228,10 @@ export async function authRoutes(app: FastifyInstance) {
     return { accessToken, user: sanitizeUser(user) };
   });
 
-  app.post('/phone-email/verify', async (request, reply) => {
+  app.post(
+    '/phone-email/verify',
+    { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     const { userJsonUrl } = phoneEmailVerifySchema.parse(request.body);
     const verified = await verifyPhoneEmailUrl(userJsonUrl);
     const db = getDb();
@@ -348,7 +357,10 @@ export async function authRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.post('/forgot-password', async (request) => {
+  app.post(
+    '/forgot-password',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request) => {
     const { email } = forgotPasswordSchema.parse(request.body);
     const db = getDb();
     const store = await getDefaultStoreId();
@@ -382,7 +394,10 @@ export async function authRoutes(app: FastifyInstance) {
     return { ok: true, message: 'If the email exists, a reset link has been sent.' };
   });
 
-  app.post('/reset-password', async (request, reply) => {
+  app.post(
+    '/reset-password',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     const { token, newPassword } = resetPasswordSchema.parse(request.body);
     const db = getDb();
     const tokenHash = hashToken(token);

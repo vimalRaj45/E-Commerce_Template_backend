@@ -4,6 +4,7 @@ import { createOrderSchema, updateOrderStatusSchema } from '../../shared/index.j
 import { getDb, schema, type AddressSnapshot } from '../../db/index.js';
 import { authenticate, requirePermissions } from '../../middleware/auth.js';
 import { sendOrderStatusEmail } from '../../services/brevo.js';
+import { generateInvoicePdfBuffer, type InvoiceAddressSnapshot } from '../../services/invoicePdf.js';
 import { getRazorpayClient } from '../../services/razorpay.js';
 
 export async function ordersRoutes(app: FastifyInstance) {
@@ -335,40 +336,188 @@ export async function ordersRoutes(app: FastifyInstance) {
     return { order: updated };
   });
 
-  // Admin & Staff: All Orders
+  // Admin & Staff: All Orders with Full Customer, Location, Items & Filters
   app.get(
     '/admin',
     { preHandler: [requirePermissions('orders:read_all')] },
     async (request) => {
-      const query = request.query as { status?: string; limit?: string; offset?: string };
+      const query = request.query as {
+        status?: string;
+        search?: string;
+        range?: string;
+        limit?: string;
+        offset?: string;
+      };
       const db = getDb();
-      const limit = Math.min(Number(query.limit) || 30, 100);
+      const limit = Math.min(Number(query.limit) || 50, 150);
       const offset = Math.max(Number(query.offset) || 0, 0);
 
       const conditions = [];
       if (query.status && query.status !== 'all') {
         conditions.push(eq(schema.orders.status, query.status as typeof schema.orders.$inferSelect.status));
       }
+      if (query.range === 'today') {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        conditions.push(gte(schema.orders.createdAt, start));
+      } else if (query.range === '7d') {
+        conditions.push(gte(schema.orders.createdAt, new Date(Date.now() - 7 * 86400_000)));
+      } else if (query.range === '30d') {
+        conditions.push(gte(schema.orders.createdAt, new Date(Date.now() - 30 * 86400_000)));
+      }
 
       const rows = await db
-        .select()
+        .select({
+          order: schema.orders,
+          customerName: schema.users.name,
+          customerEmail: schema.users.email,
+          customerPhone: schema.users.phone,
+          customerPhoneVerified: schema.users.phoneVerified,
+        })
         .from(schema.orders)
+        .leftJoin(schema.users, eq(schema.orders.userId, schema.users.id))
         .where(conditions.length ? and(...conditions) : undefined)
         .orderBy(desc(schema.orders.createdAt))
         .limit(limit)
         .offset(offset);
 
+      const searchTerm = query.search?.trim().toLowerCase() || '';
+      const filtered = searchTerm
+        ? rows.filter((r) => {
+            const addr = r.order.addressSnapshotJson;
+            return (
+              r.order.orderNumber.toLowerCase().includes(searchTerm) ||
+              (r.customerName ?? '').toLowerCase().includes(searchTerm) ||
+              (r.customerEmail ?? '').toLowerCase().includes(searchTerm) ||
+              (r.customerPhone ?? '').toLowerCase().includes(searchTerm) ||
+              (r.order.pincode ?? '').toLowerCase().includes(searchTerm) ||
+              (addr?.city ?? '').toLowerCase().includes(searchTerm)
+            );
+          })
+        : rows;
+
       const enriched = await Promise.all(
-        rows.map(async (o) => {
+        filtered.map(async (r) => {
           const items = await db
             .select()
             .from(schema.orderItems)
-            .where(eq(schema.orderItems.orderId, o.id));
-          return { ...o, items };
+            .where(eq(schema.orderItems.orderId, r.order.id));
+          return {
+            ...r.order,
+            customer: {
+              name: r.customerName ?? 'Guest',
+              email: r.customerEmail ?? '',
+              phone: r.customerPhone ?? '',
+              phoneVerified: r.customerPhoneVerified ?? false,
+            },
+            items,
+          };
         })
       );
 
       return { orders: enriched };
+    }
+  );
+
+  // Admin & Staff: Export Filtered Orders & Customer Report CSV
+  app.get(
+    '/admin/export/csv',
+    { preHandler: [requirePermissions('orders:read_all')] },
+    async (request, reply) => {
+      const query = request.query as { status?: string; search?: string; range?: string };
+      const db = getDb();
+
+      const conditions = [];
+      if (query.status && query.status !== 'all') {
+        conditions.push(eq(schema.orders.status, query.status as typeof schema.orders.$inferSelect.status));
+      }
+      if (query.range === 'today') {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        conditions.push(gte(schema.orders.createdAt, start));
+      } else if (query.range === '7d') {
+        conditions.push(gte(schema.orders.createdAt, new Date(Date.now() - 7 * 86400_000)));
+      } else if (query.range === '30d') {
+        conditions.push(gte(schema.orders.createdAt, new Date(Date.now() - 30 * 86400_000)));
+      }
+
+      const rawRows = await db
+        .select({
+          order: schema.orders,
+          customerName: schema.users.name,
+          customerEmail: schema.users.email,
+          customerPhone: schema.users.phone,
+        })
+        .from(schema.orders)
+        .leftJoin(schema.users, eq(schema.orders.userId, schema.users.id))
+        .where(conditions.length ? and(...conditions) : undefined)
+        .orderBy(desc(schema.orders.createdAt));
+
+      const searchTerm = query.search?.trim().toLowerCase() || '';
+      const rows = searchTerm
+        ? rawRows.filter((r) => {
+            const addr = r.order.addressSnapshotJson;
+            return (
+              r.order.orderNumber.toLowerCase().includes(searchTerm) ||
+              (r.customerName ?? '').toLowerCase().includes(searchTerm) ||
+              (r.customerEmail ?? '').toLowerCase().includes(searchTerm) ||
+              (r.customerPhone ?? '').toLowerCase().includes(searchTerm) ||
+              (r.order.pincode ?? '').toLowerCase().includes(searchTerm) ||
+              (addr?.city ?? '').toLowerCase().includes(searchTerm)
+            );
+          })
+        : rawRows;
+
+      const header = [
+        'OrderNumber',
+        'Date',
+        'CustomerName',
+        'CustomerEmail',
+        'CustomerPhone',
+        'Fulfillment',
+        'Address',
+        'City',
+        'Pincode',
+        'Subtotal',
+        'Discount',
+        'Tax',
+        'DeliveryFee',
+        'Total',
+        'PaymentMethod',
+        'PaymentStatus',
+        'OrderStatus',
+        'DeliveryPartner',
+      ].join(',');
+
+      const lines = rows.map((r) => {
+        const o = r.order;
+        const addr = o.addressSnapshotJson;
+        return [
+          JSON.stringify(o.orderNumber),
+          JSON.stringify(new Date(o.createdAt).toISOString()),
+          JSON.stringify(r.customerName ?? ''),
+          JSON.stringify(r.customerEmail ?? ''),
+          JSON.stringify(r.customerPhone ?? addr?.phone ?? ''),
+          JSON.stringify(o.fulfillmentType),
+          JSON.stringify(addr?.addressLine ?? ''),
+          JSON.stringify(addr?.city ?? ''),
+          JSON.stringify(o.pincode ?? addr?.pincode ?? ''),
+          o.subtotal,
+          o.discount,
+          o.taxAmount,
+          o.deliveryFee,
+          o.total,
+          JSON.stringify(o.paymentMethod),
+          JSON.stringify(o.paymentStatus),
+          JSON.stringify(o.status),
+          JSON.stringify(o.deliveryPartnerName ?? ''),
+        ].join(',');
+      });
+
+      const csv = [header, ...lines].join('\n');
+      reply.header('Content-Type', 'text/csv; charset=utf-8');
+      reply.header('Content-Disposition', 'attachment; filename="orders-report.csv"');
+      return reply.send(csv);
     }
   );
 
@@ -403,6 +552,67 @@ export async function ordersRoutes(app: FastifyInstance) {
       const [customer] = await db.select().from(schema.users).where(eq(schema.users.id, order.userId)).limit(1);
       const [store] = await db.select().from(schema.stores).limit(1);
       if (customer && store) {
+        let pdfAttachment: { name: string; content: string } | undefined;
+        if (updated.status === 'delivered') {
+          try {
+            const rows = await db
+              .select({
+                productNameSnapshot: schema.orderItems.productNameSnapshot,
+                variantLabelSnapshot: schema.orderItems.variantLabelSnapshot,
+                unitPrice: schema.orderItems.unitPrice,
+                quantity: schema.orderItems.quantity,
+                lineTotal: schema.orderItems.lineTotal,
+                imagesJson: schema.products.imagesJson,
+              })
+              .from(schema.orderItems)
+              .leftJoin(schema.products, eq(schema.orderItems.productId, schema.products.id))
+              .where(eq(schema.orderItems.orderId, updated.id));
+
+            const pdfBuffer = await generateInvoicePdfBuffer(
+              {
+                orderNumber: updated.orderNumber,
+                createdAt: updated.createdAt,
+                status: updated.status,
+                fulfillmentType: updated.fulfillmentType,
+                paymentMethod: updated.paymentMethod,
+                paymentStatus: updated.paymentStatus,
+                subtotal: updated.subtotal,
+                discount: updated.discount,
+                deliveryFee: updated.deliveryFee,
+                taxAmount: updated.taxAmount,
+                total: updated.total,
+                addressSnapshotJson: updated.addressSnapshotJson as InvoiceAddressSnapshot | null,
+                customerName: customer.name,
+                customerEmail: customer.email,
+                customerPhone: customer.phone,
+                items: rows.map((r) => ({
+                  productNameSnapshot: r.productNameSnapshot,
+                  variantLabelSnapshot: r.variantLabelSnapshot,
+                  unitPrice: r.unitPrice,
+                  quantity: r.quantity,
+                  lineTotal: r.lineTotal,
+                  imageUrl: r.imagesJson?.[0] ?? null,
+                })),
+              },
+              {
+                name: store.name,
+                tagline: store.tagline,
+                logoUrl: store.logoUrl,
+                supportPhone: store.contactJson?.phone ?? null,
+                supportEmail: store.contactJson?.email ?? null,
+                currencySymbol: store.currencySymbol,
+                primaryColor: store.themeJson?.primaryColor ?? null,
+              }
+            );
+            pdfAttachment = {
+              name: `Invoice-${updated.orderNumber}.pdf`,
+              content: pdfBuffer.toString('base64'),
+            };
+          } catch (pdfErr) {
+            console.error('[InvoicePDF] Generation failed:', pdfErr);
+          }
+        }
+
         void sendOrderStatusEmail({
           toEmail: customer.email,
           toName: customer.name,
@@ -412,6 +622,7 @@ export async function ordersRoutes(app: FastifyInstance) {
           total: updated.total,
           currencySymbol: store.currencySymbol,
           trackingNote: updated.trackingNote,
+          pdfAttachment,
         });
       }
 
@@ -425,6 +636,82 @@ export async function ordersRoutes(app: FastifyInstance) {
       });
 
       return { order: updated };
+    }
+  );
+
+  // Customer / Staff / Admin: Download PDF Invoice
+  app.get(
+    '/:id/invoice.pdf',
+    { preHandler: [requirePermissions('orders:read_own')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const db = getDb();
+
+      const [order] = await db.select().from(schema.orders).where(eq(schema.orders.id, id)).limit(1);
+      if (!order) return reply.status(404).send({ error: 'Order not found' });
+
+      const isPrivileged = request.user.role === 'admin' || request.user.role === 'staff';
+      if (!isPrivileged && order.userId !== request.user.sub) {
+        return reply.status(403).send({ error: 'Forbidden' });
+      }
+
+      const [customer] = await db.select().from(schema.users).where(eq(schema.users.id, order.userId)).limit(1);
+      const [store] = await db.select().from(schema.stores).limit(1);
+      if (!customer || !store) return reply.status(404).send({ error: 'Order metadata missing' });
+
+      const rows = await db
+        .select({
+          productNameSnapshot: schema.orderItems.productNameSnapshot,
+          variantLabelSnapshot: schema.orderItems.variantLabelSnapshot,
+          unitPrice: schema.orderItems.unitPrice,
+          quantity: schema.orderItems.quantity,
+          lineTotal: schema.orderItems.lineTotal,
+          imagesJson: schema.products.imagesJson,
+        })
+        .from(schema.orderItems)
+        .leftJoin(schema.products, eq(schema.orderItems.productId, schema.products.id))
+        .where(eq(schema.orderItems.orderId, order.id));
+
+      const pdfBuffer = await generateInvoicePdfBuffer(
+        {
+          orderNumber: order.orderNumber,
+          createdAt: order.createdAt,
+          status: order.status,
+          fulfillmentType: order.fulfillmentType,
+          paymentMethod: order.paymentMethod,
+          paymentStatus: order.paymentStatus,
+          subtotal: order.subtotal,
+          discount: order.discount,
+          deliveryFee: order.deliveryFee,
+          taxAmount: order.taxAmount,
+          total: order.total,
+          addressSnapshotJson: order.addressSnapshotJson as InvoiceAddressSnapshot | null,
+          customerName: customer.name,
+          customerEmail: customer.email,
+          customerPhone: customer.phone,
+          items: rows.map((r) => ({
+            productNameSnapshot: r.productNameSnapshot,
+            variantLabelSnapshot: r.variantLabelSnapshot,
+            unitPrice: r.unitPrice,
+            quantity: r.quantity,
+            lineTotal: r.lineTotal,
+            imageUrl: r.imagesJson?.[0] ?? null,
+          })),
+        },
+        {
+          name: store.name,
+          tagline: store.tagline,
+          logoUrl: store.logoUrl,
+          supportPhone: store.contactJson?.phone ?? null,
+          supportEmail: store.contactJson?.email ?? null,
+          currencySymbol: store.currencySymbol,
+          primaryColor: store.themeJson?.primaryColor ?? null,
+        }
+      );
+
+      reply.header('Content-Type', 'application/pdf');
+      reply.header('Content-Disposition', `attachment; filename="Invoice-${order.orderNumber}.pdf"`);
+      return reply.send(pdfBuffer);
     }
   );
 

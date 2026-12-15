@@ -19,7 +19,17 @@ import { aiRoutes } from './modules/ai/ai.routes.js';
 
 export async function buildApp() {
   const env = getEnv();
-  const app = Fastify({ logger: env.NODE_ENV !== 'test' });
+  const app = Fastify({ logger: env.NODE_ENV !== 'test', trustProxy: true });
+
+  // Security headers on all API responses
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    reply.header('X-XSS-Protection', '0');
+    reply.header('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(self)');
+    return payload;
+  });
 
   await app.register(cors, {
     origin: env.CORS_ORIGIN.split(',').map((s) => s.trim()),
@@ -70,7 +80,7 @@ export async function buildApp() {
   return app;
 }
 
-if (process.env.NODE_ENV !== 'test') {
+if (process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT) {
   const env = getEnv();
   const app = await buildApp();
   try {

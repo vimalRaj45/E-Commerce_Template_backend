@@ -46,6 +46,28 @@ export async function catalogRoutes(app: FastifyInstance) {
     }
   );
 
+  app.patch(
+    '/admin/categories/:id',
+    { preHandler: [authenticate, requirePermissions('categories:write')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const body = categoryInputSchema.partial().parse(request.body);
+      const db = getDb();
+      const [updated] = await db
+        .update(schema.categories)
+        .set({
+          ...(body.name !== undefined ? { name: body.name } : {}),
+          ...(body.imageUrl !== undefined ? { imageUrl: body.imageUrl } : {}),
+          ...(body.sortOrder !== undefined ? { sortOrder: body.sortOrder } : {}),
+          ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+        })
+        .where(eq(schema.categories.id, id))
+        .returning();
+      if (!updated) return reply.status(404).send({ error: 'Category not found' });
+      return { category: updated };
+    }
+  );
+
   app.delete(
     '/admin/categories/:id',
     { preHandler: [authenticate, requirePermissions('categories:write')] },
